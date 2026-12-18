@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: resumeforge-iitk
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: .
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "10000"

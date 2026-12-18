@@ -1,0 +1,5 @@
+fastapi==0.112.2
+uvicorn==0.30.6
+pydantic==2.13.4
+PyMuPDF==1.25.2
+Pillow==10.3.0

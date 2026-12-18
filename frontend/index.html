@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResumeForge IITK — Campus Resume Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="studio">
+    <!-- ==================== TOP BAR (MNC SaaS Minimal) ==================== -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M14 2v6h6"/>
+              <path d="M8 13h8"/>
+              <path d="M8 17h5"/>
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <span class="brand-name">ResumeForge</span>
+            <span class="brand-badge">IITK</span>
+          </div>
+        </div>
+
+        <span class="topbar-divider"></span>
+
+        <!-- Profile Switcher Dropdown (Clean FlowCV / Teal style) -->
+        <div class="profile-switcher" id="profileSwitcher">
+          <button class="switcher-btn" id="btnProfileMenu" title="Switch resume track">
+            <span class="switcher-dot" id="switcherDot"></span>
+            <span id="activeProfileName">SDE</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="menu-popover hidden" id="profileMenu"></div>
+        </div>
+
+        <span class="save-state" id="saveState">Saved locally</span>
+      </div>
+
+      <div class="topbar-right">
+        <!-- Resume Worded Style Live Mini Score Ring -->
+        <button class="mini-score-btn" id="btnJumpAudit" title="Open full Audit scorecard">
+          <svg class="mini-ring" viewBox="0 0 36 36">
+            <path class="ring-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+            <path class="ring-fg" id="miniRingFg" stroke-dasharray="0, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+          </svg>
+          <span class="mini-score-copy">
+            <strong id="miniScoreVal">--</strong>
+            <small>Score</small>
+          </span>
+        </button>
+
+        <button class="btn btn-soft" id="btnAutofit" title="Balance font, margins & spacing to fit 1 crisp page">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+          Auto-Fit 1p
+        </button>
+
+        <button class="btn btn-ghost-icon" id="btnCompile" title="Recompile PDF (Ctrl+Enter)">
+          <span class="spinner hidden" id="compileSpinner"></span>
+          <svg id="compileIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+
+        <div class="dropdown">
+          <button class="btn btn-primary" id="btnDownloadPrimary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Download
+          </button>
+          <div class="menu-popover align-right hidden" id="exportMenu">
+            <button class="menu-item" id="actDownloadPdf"><strong>PDF Resume</strong><span>Ready for SPO portal</span></button>
+            <button class="menu-item" id="actDownloadTex"><strong>LaTeX Source (.tex)</strong><span>Overleaf compatible</span></button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" id="actExportJson"><strong>Backup Data (.json)</strong><span>Save locally to computer</span></button>
+            <button class="menu-item" id="actImportJson"><strong>Import Backup (.json)</strong><span>Restore previous draft</span></button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <input type="file" id="jsonFileInput" accept=".json,application/json" class="hidden" />
+
+    <!-- ==================== MAIN 3-ZONE STUDIO ==================== -->
+    <div class="studio-body">
+      <!-- Slim Left Icon Rail (FlowCV Signature) -->
+      <nav class="icon-rail" aria-label="Workspace navigation">
+        <button class="rail-btn active" data-rail="content">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+          <span>Content</span>
+        </button>
+        <button class="rail-btn" data-rail="design">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Design</span>
+        </button>
+        <button class="rail-btn" data-rail="audit">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          <span>Audit</span>
+          <span class="rail-dot hidden" id="auditRailBadge">0</span>
+        </button>
+        <button class="rail-btn" data-rail="budget">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Space</span>
+        </button>
+        <button class="rail-btn" data-rail="checks">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span>Checks</span>
+          <span class="rail-dot warn hidden" id="checksRailBadge">0</span>
+        </button>
+
+        <div class="rail-spacer"></div>
+
+        <button class="rail-btn" data-rail="settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <!-- Focused Editor Panel -->
+      <aside class="editor-panel">
+        <div class="editor-scroll" id="panelContent"></div>
+        <div class="editor-scroll hidden" id="panelDesign"></div>
+        <div class="editor-scroll hidden" id="panelAudit"></div>
+        <div class="editor-scroll hidden" id="panelBudget"></div>
+        <div class="editor-scroll hidden" id="panelChecks"></div>
+        <div class="editor-scroll hidden" id="panelSettings"></div>
+      </aside>
+
+      <!-- Expansive Paper Canvas (FlowCV / Figma Studio Desk) -->
+      <main class="canvas-pane">
+        <div class="canvas-scroll" id="canvasScroll">
+          <div id="errorBanner" class="error-banner hidden"></div>
+
+          <div id="pdfStage" class="pdf-stage">
+            <img id="pdfImage" alt="Compiled IIT Kanpur Resume" class="paper-sheet hidden" />
+            <div id="emptyStage" class="paper-loading hidden">
+              <div class="spinner-lg"></div>
+              <span>Rendering your LaTeX preview…</span>
+            </div>
+          </div>
+
+          <div id="texStage" class="tex-stage hidden">
+            <div class="tex-header">
+              <span><strong>resume.tex</strong> · Overleaf-compatible IITK Dense LaTeX</span>
+              <button class="btn btn-sm btn-soft" id="btnCopyTex">Copy LaTeX</button>
+            </div>
+            <pre><code id="texCode"></code></pre>
+          </div>
+        </div>
+
+        <!-- Floating Frosted-Glass Bottom Toolbar -->
+        <div class="floating-bar">
+          <div class="seg-group" id="viewModeGroup">
+            <button class="seg active" data-mode="xray">Line-Fill X-Ray</button>
+            <button class="seg" data-mode="clean">Clean PDF</button>
+            <button class="seg" data-mode="tex">.tex</button>
+          </div>
+
+          <span class="fbar-sep"></span>
+
+          <div class="fbar-status" id="statusPill">Ready</div>
+
+          <span class="fbar-sep hidden" id="pageSep"></span>
+          <div class="page-ctrl hidden" id="pageNav">
+            <button class="fbar-icon" id="btnPrevPage">‹</button>
+            <span id="pageLabel">1 / 1</span>
+            <button class="fbar-icon" id="btnNextPage">›</button>
+          </div>
+
+          <span class="fbar-sep"></span>
+          <div class="zoom-ctrl">
+            <button class="fbar-icon" id="btnZoomOut">−</button>
+            <span id="zoomLabel">Fit</span>
+            <button class="fbar-icon" id="btnZoomIn">+</button>
+          </div>
+        </div>
+
+        <!-- Subtle X-Ray Legend Pill (top-right of canvas when X-Ray active) -->
+        <div class="xray-legend" id="xrayLegend">
+          <span><i class="lg-dot green"></i>86–100% Crisp</span>
+          <span><i class="lg-dot amber"></i>68–85% Short</span>
+          <span><i class="lg-dot red"></i>&lt;68% Wrap</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== RESUME WORDED STYLE COACH MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="coachModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker" id="coachEyebrow">BULLET COACH</span>
+          <h3 id="coachTitle">Optimize Bullet</h3>
+        </div>
+        <button class="btn-close" id="btnCloseCoach" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="coach-chips" id="coachMetrics"></div>
+
+        <div class="form-field">
+          <div class="label-row">
+            <label>Bullet Statement</label>
+            <span class="label-hint">Use <code>**bold**</code> for metrics & core stack</span>
+          </div>
+          <textarea id="coachTextarea" rows="3" placeholder="e.g., Re-architected the payment queue in **Go & Kafka**, reducing **p99 latency by 64%** at **12k req/s**."></textarea>
+          <div class="target-meter" id="coachWordTarget"></div>
+        </div>
+
+        <div id="coachIssues" class="coach-issues"></div>
+
+        <div class="coach-card-box">
+          <div class="mini-head">Questions recruiters silently ask</div>
+          <ul id="coachQuestionList"></ul>
+        </div>
+
+        <div class="form-field">
+          <label>Rough notes / real numbers <span class="opt">(optional)</span></label>
+          <input type="text" id="coachUserNotes" placeholder="e.g., baseline accuracy 72%, ours 84%, 50k rows" />
+        </div>
+
+        <div class="ai-result-box hidden" id="coachAiResult">
+          <div class="mini-head">Suggested Rewrite</div>
+          <div class="ai-text" id="coachAiText"></div>
+          <button class="btn btn-sm btn-primary" id="btnApplyAiRewrite">Apply to Editor</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-soft" id="btnCopyPrompt">Copy Sized Prompt (₹0)</button>
+        <button class="btn btn-secondary" id="btnRunAiRewrite">AI Rewrite</button>
+        <button class="btn btn-primary" id="btnSaveCoach">Save & Update PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastContainer"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
