@@ -10,6 +10,7 @@ Measures the ACTUAL rendered bounding box of every bullet line in the compiled P
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -291,15 +292,20 @@ def _match_target(group_text: str, targets: List[RenderedTarget], used: set[str]
     return None
 
 
+DEFAULT_RENDER_DPI = int(os.environ.get("RENDER_DPI", "150"))
+
+
 def analyze_pdf(
     pdf_path: Path,
     targets: List[RenderedTarget],
     margin_in: float,
     force_single_page: bool = True,
-    render_dpi: int = 165,
+    render_dpi: int | None = None,
     include_xray: bool = True,
 ) -> Dict:
-    """Inspect compiled PDF geometry, measure bullet line-fill, and render PNG + X-Ray."""
+    """Inspect compiled PDF geometry, flag TRUE orphans/overflow, and render PNG + X-Ray."""
+    if render_dpi is None:
+        render_dpi = DEFAULT_RENDER_DPI
     doc = fitz.open(str(pdf_path))
     page_count = len(doc)
     margin_pt = margin_in * 72.0
@@ -360,43 +366,33 @@ def analyze_pdf(
             chars_per_line = max(45.0, avg_chars_per_pt * usable_w)
             avg_word_len = max(4.8, total_chars / max(1, len(full_text_clean.split())))
 
-            # Classify status
-            if last_ln.get("has_right_date") or fill_pct >= 86.0:
+            # Orphan & Overflow Hygiene (normal paragraph wrapping is NOT a defect!)
+            #   - orphan     (red)   : 2+ lines AND trailing line < 22% (1-2 lone dangling words)
+            #   - warn       (amber) : 2+ lines AND trailing line 22-35% (short tail, optional trim)
+            #   - crisp      (green) : normal 1-line bullet OR 2+ lines with >= 35% trailing line
+            cur_w = len(full_text_clean.split())
+            if last_ln.get("has_right_date") or line_count == 1 or fill_pct >= 35.0:
                 status = "crisp"
-                action_hint = "Crisp edge-to-edge finish"
-                target_min_words = len(full_text_clean.split())
-                target_max_words = len(full_text_clean.split())
-            elif fill_pct >= 68.0:
-                status = "warn"
-                missing_chars = (0.94 - fill_pct / 100.0) * chars_per_line
-                add_w = max(2, round(missing_chars / (avg_word_len + 1)))
-                action_hint = f"Slightly short ({fill_pct:.0f}%): add ~{add_w} words of depth/metric to hit 94%+"
-                cur_w = len(full_text_clean.split())
-                target_min_words = cur_w + max(1, add_w - 1)
-                target_max_words = cur_w + add_w + 2
-            else:
-                status = "orphan" if (line_count >= 2 and fill_pct < 38.0) else "ragged"
-                # Suggest both trim (to fit line_count - 1) and expand (to fill line_count)
-                cur_w = len(full_text_clean.split())
-                if line_count >= 2:
-                    excess_chars = (fill_pct / 100.0 + 0.04) * chars_per_line
-                    cut_w = max(2, round(excess_chars / (avg_word_len + 1)))
-                    missing_chars = (0.93 - fill_pct / 100.0) * chars_per_line
-                    add_w = max(3, round(missing_chars / (avg_word_len + 1)))
-                    if fill_pct < 42.0:
-                        action_hint = f"Untidy wrap ({fill_pct:.0f}% of line {line_count}): cut ~{cut_w} words for crisp {line_count-1}-liner"
-                        target_min_words = max(8, cur_w - cut_w - 2)
-                        target_max_words = max(10, cur_w - cut_w + 1)
-                    else:
-                        action_hint = f"Ends midway ({fill_pct:.0f}% of line {line_count}): add ~{add_w} words OR cut ~{cut_w} words"
-                        target_min_words = cur_w + max(2, add_w - 2)
-                        target_max_words = cur_w + add_w + 2
+                if line_count == 1:
+                    action_hint = f"Clean 1-line wrap ({fill_pct:.0f}%)"
                 else:
-                    missing_chars = (0.92 - fill_pct / 100.0) * chars_per_line
-                    add_w = max(3, round(missing_chars / (avg_word_len + 1)))
-                    action_hint = f"Short single line ({fill_pct:.0f}%): add ~{add_w} words of metric/method"
-                    target_min_words = cur_w + max(2, add_w - 2)
-                    target_max_words = cur_w + add_w + 2
+                    action_hint = f"Clean {line_count}-line wrap ({fill_pct:.0f}% on last line)"
+                target_min_words = cur_w
+                target_max_words = cur_w
+            elif fill_pct >= 22.0:
+                status = "warn"
+                excess_chars = (fill_pct / 100.0 + 0.03) * chars_per_line
+                cut_w = max(2, round(excess_chars / (avg_word_len + 1)))
+                action_hint = f"Short tail ({fill_pct:.0f}% on line {line_count}): optionally trim ~{cut_w} words for a {line_count-1}-liner"
+                target_min_words = max(8, cur_w - cut_w - 2)
+                target_max_words = max(10, cur_w - cut_w)
+            else:
+                status = "orphan"
+                excess_chars = (fill_pct / 100.0 + 0.03) * chars_per_line
+                cut_w = max(1, round(excess_chars / (avg_word_len + 1)))
+                action_hint = f"Orphan tail ({fill_pct:.0f}% on line {line_count}): trim ~{cut_w} word(s) to save a full line"
+                target_min_words = max(8, cur_w - cut_w - 2)
+                target_max_words = max(10, cur_w - cut_w)
 
             entry_info = {
                 "target_id": target.target_id if target else f"p{page_idx+1}_b{len(page_bullets)+1}",
@@ -464,28 +460,24 @@ def analyze_pdf(
                     border_col = (220, 38, 38, 220)
                     badge_bg = (220, 38, 38, 238)
 
-                # Highlight the filled portion of the last line
+                # Only draw heavy highlight + gap box on true orphans/short tails; keep clean wraps subtle!
                 draw_x1 = min(lx1, cr)
-                draw.rectangle([lx0, ly0 - 1, draw_x1, ly1 + 1], fill=fill_col)
-                # Highlight the ragged empty trailing gap so students immediately see dead whitespace!
-                if draw_x1 < cr - 4:
-                    draw.rectangle([draw_x1, ly0 - 1, cr, ly1 + 1], fill=empty_col, outline=border_col, width=1)
-                # Tick at line end
-                draw.line([(draw_x1, ly0 - 2), (draw_x1, ly1 + 2)], fill=border_col, width=2)
-
-                # Crisp % badge right near the end of the line (keep clear of achievement right-aligned dates!)
-                label = f"{b['fill_pct']:.0f}%"
-                bbox_t = draw.textbbox((0, 0), label, font=badge_font)
-                tw, th = bbox_t[2] - bbox_t[0], bbox_t[3] - bbox_t[1]
-                if b.get("has_right_date"):
-                    bx = max(int(lx0) + 4, int(cr) - tw - 8)
-                elif b["status"] != "crisp":
-                    bx = min(base_img.width - tw - 10, max(int(lx1) + 4, int(cr) - tw - 8))
+                if b["status"] == "crisp":
+                    draw.line([(draw_x1, ly0), (draw_x1, ly1)], fill=(5, 150, 105, 105), width=2)
                 else:
-                    bx = int(cr) - tw - 6
-                by_top = int(ly0 + (ly1 - ly0 - th) / 2) - 1
-                draw.rounded_rectangle([bx - 4, by_top - 1, bx + tw + 4, by_top + th + 2], radius=4, fill=badge_bg)
-                draw.text((bx, by_top), label, font=badge_font, fill=(255, 255, 255, 255))
+                    draw.rectangle([lx0, ly0 - 1, draw_x1, ly1 + 1], fill=fill_col)
+                    if draw_x1 < cr - 4:
+                        draw.rectangle([draw_x1, ly0 - 1, cr, ly1 + 1], fill=empty_col, outline=border_col, width=1)
+                    draw.line([(draw_x1, ly0 - 2), (draw_x1, ly1 + 2)], fill=border_col, width=2)
+
+                    # Crisp % badge only for actionable tails/orphans so good bullets aren't cluttered
+                    label = f"{b['fill_pct']:.0f}%"
+                    bbox_t = draw.textbbox((0, 0), label, font=badge_font)
+                    tw, th = bbox_t[2] - bbox_t[0], bbox_t[3] - bbox_t[1]
+                    bx = min(base_img.width - tw - 10, max(int(draw_x1) + 4, int(cr) - tw - 8))
+                    by_top = int(ly0 + (ly1 - ly0 - th) / 2) - 1
+                    draw.rounded_rectangle([bx - 4, by_top - 1, bx + tw + 4, by_top + th + 2], radius=4, fill=badge_bg)
+                    draw.text((bx, by_top), label, font=badge_font, fill=(255, 255, 255, 255))
 
             merged = Image.alpha_composite(base_img, overlay).convert("RGB")
             merged.save(str(xray_path))
@@ -518,7 +510,7 @@ def analyze_pdf(
         line_fill_score = 70
     else:
         raw_score = sum(
-            100 if b["status"] == "crisp" else (74 if b["status"] == "warn" else (32 if b["status"] == "orphan" else 48))
+            100 if b["status"] == "crisp" else (82 if b["status"] == "warn" else 42)
             for b in bullet_metrics
         ) / total_bullets
         line_fill_score = round(raw_score)
@@ -593,8 +585,8 @@ def compile_and_analyze(
     for stale in build_dir.glob("xray_*.png"):
         stale.unlink(missing_ok=True)
 
-    # Single pass is fast (~1.2s) and sufficient since there are no cross-page refs;
-    # run two passes only if tabularx/tcolorbox logs request rerun.
+    # Single pass typically takes ~4–7s on a modern desktop (no cross-page refs);
+    # run a second pass only if tabularx/tcolorbox logs explicitly request a rerun.
     cmd = [pdflatex, "-interaction=nonstopmode", "-halt-on-error", "resume.tex"]
     proc = subprocess.run(cmd, cwd=str(build_dir), capture_output=True, text=True, timeout=30)
     log_text = proc.stdout + "\n" + proc.stderr

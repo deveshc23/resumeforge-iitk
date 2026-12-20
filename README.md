@@ -40,13 +40,22 @@ Then open **http://127.0.0.1:8080** in your browser.
      - **Consult Shaded Grid** (iconic `consult.tex` shaded left-column `Objective / Approach / Impact` tables)
      - **Hybrid IITK** (bucket grid for Experience & PoRs, crisp bullets for Projects)
 
-2. **Real Rendered PDF Line-Fill X-Ray**
-   - Compiles your actual `.tex` via `pdflatex` and measures every rendered line using PyMuPDF (`fitz`).
-   - Overlays translucent **Green (`86–100%` crisp)** / **Amber (`68–85%` short)** / **Red (`<68%` untidy wrap)** fill bars and `%` badges right over your PDF.
-   - Gives exact word-delta fixes calibrated to the actual font width (e.g., *"Untidy wrap (28% of line 2): cut ~5 words for crisp 1-liner"*).
+2. **Orphan & Overflow X-Ray (No Padding Bias)**
+   - Compiles your actual `.tex` via `pdflatex` and measures rendered glyph bounding boxes via PyMuPDF (`fitz`).
+   - Leaves **normal 1-line and 2-line wraps clean** — only flags **true orphan tails** (`<22%` lone dangling words on line 2+) and **page overflow** onto page 2!
+   - Optional subtle amber indicator on short tails (`22–35%`).
 
-3. **Auto-Fit 1 Page Solver**
-   - Sweeps font size, margins, line stretch, and gaps to lock your resume cleanly onto **1 crisp page (92–99% vertical fill)** with zero fragile `\vspace{-9mm}` hacks.
+3. **Fast Auto-Fit 1-Page Solver (≤3 Compiles)**
+   - Analytically picks the optimal spacing preset and verifies in at most 3 real `pdflatex` compiles.
+
+4. **60-Second Quick Import**
+   - Paste plain-text bullets or upload an existing Overleaf `.tex` resume to auto-populate sections, entries, email, roll number, and links locally in under 1 second.
+
+5. **Security & Free-Tier Hardening**
+   - Gemini BYOK keys sent via `x-goog-api-key` HTTP header (never query string).
+   - Server-side Ollama proxy strictly restricted to loopback (`localhost`) and disabled when `HOSTED_MODE=true`.
+   - Global compile semaphore, per-IP rate limiting, and document size caps protect small free-tier containers.
+   - Unofficial student-built formatting pre-filter — pair with senior review for content judgment.
 
 4. **Deterministic Depth & Recruiter Signal Auditor (₹0, Zero API Keys)**
    - Grades every bullet on action-verb strength, quantification, Depth Triad (Action + Method + Outcome), bold ratio hygiene, and track keyword coverage.

@@ -241,17 +241,18 @@ def audit_resume(doc: ResumeDocument, profile: ProfileConfig, pdf_analysis: Dict
             score -= 12
             issues.append(f"Too thin ({len(words)} words) — lacks IITK-level depth")
 
-        # Attach PDF geometry if available
+        # Attach PDF geometry if available (only flag TRUE orphan tails; never punish normal wraps!)
         geom = by_tid.get(target_id)
         if geom:
             if geom["status"] == "orphan":
-                issues.insert(0, geom["action_hint"])
-            elif geom["status"] == "ragged":
                 issues.insert(0, geom["action_hint"])
             elif geom["status"] == "warn":
                 issues.append(geom["action_hint"])
             tmin = geom["target_min_words"]
             tmax = geom["target_max_words"]
+            if geom["status"] == "crisp":
+                tmin = max(14, len(words) - 2)
+                tmax = max(tmin + 6, len(words) + 4)
         else:
             tmin = max(18, len(words))
             tmax = max(26, len(words) + 4)
@@ -355,25 +356,25 @@ def audit_resume(doc: ResumeDocument, profile: ProfileConfig, pdf_analysis: Dict
                 "severity": "critical",
             }
         )
-    for b in sorted(bullet_audits, key=lambda x: (x["line_fill"]["fill_pct"] if x["line_fill"] and x["line_fill"]["status"] in ("orphan", "ragged") else 100, x["score"])):
-        if b["line_fill"] and b["line_fill"]["status"] in ("orphan", "ragged"):
+    for b in sorted(bullet_audits, key=lambda x: (0 if x["line_fill"] and x["line_fill"]["status"] == "orphan" else 1, x["score"])):
+        if b["line_fill"] and b["line_fill"]["status"] == "orphan":
             priorities.append(
                 {
                     "kind": "line_fill",
                     "target_id": b["target_id"],
-                    "title": f"{b['entry_title']}: {b['line_fill']['fill_pct']:.0f}% trailing line",
+                    "title": f"{b['entry_title']}: Orphan tail ({b['line_fill']['fill_pct']:.0f}%)",
                     "detail": b["line_fill"]["action_hint"],
-                    "severity": "high",
+                    "severity": "medium",
                 }
             )
-        elif b["score"] < 70:
+        elif b["score"] < 72:
             priorities.append(
                 {
                     "kind": "depth",
                     "target_id": b["target_id"],
-                    "title": f"{b['entry_title']}: Superficial bullet ({b['score']}/100)",
-                    "detail": b["issues"][0] if b["issues"] else "Add quantified depth",
-                    "severity": "medium",
+                    "title": f"{b['entry_title']}: Weak bullet depth ({b['score']}/100)",
+                    "detail": b["issues"][0] if b["issues"] else "Add quantified depth & method",
+                    "severity": "high",
                 }
             )
         if len(priorities) >= 10:

@@ -2,18 +2,20 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DEBIAN_FRONTEND=noninteractive
+    DEBIAN_FRONTEND=noninteractive \
+    HOSTED_MODE=true \
+    RENDER_DPI=135
 
-# Install minimal TeX Live covering all IITK resume packages + fontawesome + microtype
+# Slim TeX Live layer covering all IITK resume packages (drops heavy unused texlive-science)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     texlive-latex-base \
     texlive-latex-recommended \
     texlive-latex-extra \
     texlive-fonts-recommended \
     texlive-fonts-extra \
-    texlive-science \
     lmodern \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 WORKDIR /app
 
@@ -23,7 +25,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY frontend ./frontend
 
-# Create writable build dir for compiled PDFs/PNGs (important for non-root HF Spaces)
 RUN mkdir -p /app/build && chmod 777 /app/build
 
 ENV PORT=10000

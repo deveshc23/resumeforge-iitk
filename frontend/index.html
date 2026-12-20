@@ -57,14 +57,15 @@
           </span>
         </button>
 
-        <button class="btn btn-soft" id="btnAutofit" title="Balance font, margins & spacing to fit 1 crisp page">
+        <button class="btn btn-soft" id="btnAutofit" title="Balance font, margins & spacing to fit 1 crisp page (max 3 compiles)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
           Auto-Fit 1p
         </button>
 
-        <button class="btn btn-ghost-icon" id="btnCompile" title="Recompile PDF (Ctrl+Enter)">
+        <button class="btn btn-secondary" id="btnCompile" title="Recompile PDF (Ctrl+Enter)">
           <span class="spinner hidden" id="compileSpinner"></span>
-          <svg id="compileIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <svg id="compileIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <span id="compileBtnLabel">Compile</span>
         </button>
 
         <div class="dropdown">
@@ -155,7 +156,7 @@
         <!-- Floating Frosted-Glass Bottom Toolbar -->
         <div class="floating-bar">
           <div class="seg-group" id="viewModeGroup">
-            <button class="seg active" data-mode="xray">Line-Fill X-Ray</button>
+            <button class="seg active" data-mode="xray">Orphan X-Ray</button>
             <button class="seg" data-mode="clean">Clean PDF</button>
             <button class="seg" data-mode="tex">.tex</button>
           </div>
@@ -181,9 +182,9 @@
 
         <!-- Subtle X-Ray Legend Pill (top-right of canvas when X-Ray active) -->
         <div class="xray-legend" id="xrayLegend">
-          <span><i class="lg-dot green"></i>86–100% Crisp</span>
-          <span><i class="lg-dot amber"></i>68–85% Short</span>
-          <span><i class="lg-dot red"></i>&lt;68% Wrap</span>
+          <span><i class="lg-dot green"></i>Clean Wrap</span>
+          <span><i class="lg-dot amber"></i>Short Tail (22–35%)</span>
+          <span><i class="lg-dot red"></i>Orphan (&lt;22%)</span>
         </div>
       </main>
     </div>
@@ -233,6 +234,36 @@
         <button class="btn btn-soft" id="btnCopyPrompt">Copy Sized Prompt (₹0)</button>
         <button class="btn btn-secondary" id="btnRunAiRewrite">AI Rewrite</button>
         <button class="btn btn-primary" id="btnSaveCoach">Save & Update PDF</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== QUICK IMPORT MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="importModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="modal-kicker">60-SECOND ON-RAMP</span>
+          <h3>Import Existing Resume or .tex</h3>
+        </div>
+        <button class="btn-close" id="btnCloseImport" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0;font-size:12px;color:var(--text-secondary);line-height:1.5;">
+          Paste your plain-text resume bullets or an Overleaf <code>.tex</code> file — our local parser extracts sections, entries, email, roll number, and links instantly (100% private, zero AI needed).
+        </p>
+        <div class="form-field">
+          <div class="label-row">
+            <label>Paste Resume Text / LaTeX</label>
+            <button class="btn btn-xs btn-secondary" id="btnUploadTexFile" type="button">Upload .tex file</button>
+            <input type="file" id="texFileInput" accept=".tex,.txt" class="hidden" />
+          </div>
+          <textarea id="importTextarea" rows="10" placeholder="EXPERIENCE&#10;Software Intern | Company | May'26 - Jul'26&#10;- Built a Redis cache cutting p99 latency by 60%...&#10;&#10;PROJECTS&#10;My Project | C++, SQL | Jan'26 - Mar'26&#10;- Designed ..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btnCancelImport">Cancel</button>
+        <button class="btn btn-primary" id="btnRunImport">Parse & Build Resume</button>
       </div>
     </div>
   </div>

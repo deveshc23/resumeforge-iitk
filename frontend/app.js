@@ -41,6 +41,9 @@ const state = {
   zoomPct: 0, // 0 = fit
   compileResult: null,
   compiling: false,
+  compileAbort: null,
+  dirtyPreview: false,
+  backupReminderShown: false,
   compileTimer: null,
   coachContext: null,
   aiPrefs: {
@@ -109,12 +112,22 @@ function persistLocal() {
   } catch (_) {}
 }
 
-function scheduleCompile(delayMs = 850) {
-  const ss = document.getElementById("saveState");
-  if (ss) ss.textContent = "Saving…";
+function scheduleCompile() {
+  // Never spam the LaTeX server on every keystroke!
+  // Persist immediately to localStorage and mark preview as outdated until user presses Compile / Ctrl+Enter.
+  state.dirtyPreview = true;
   persistLocal();
-  clearTimeout(state.compileTimer);
-  state.compileTimer = setTimeout(() => compileNow(), delayMs);
+  const ss = document.getElementById("saveState");
+  if (ss) ss.textContent = "Preview outdated · Ctrl+Enter";
+  const btn = document.getElementById("btnCompile");
+  if (btn) {
+    btn.classList.remove("btn-secondary");
+    btn.classList.add("btn-primary");
+  }
+  const sp = document.getElementById("statusPill");
+  if (sp && state.compileResult?.ok) {
+    sp.textContent = "Edited — press Compile (Ctrl+Enter)";
+  }
 }
 
 function loadAiPrefs() {
@@ -289,6 +302,23 @@ function wireGlobalEvents() {
   });
   document.getElementById("coachTextarea").addEventListener("input", updateCoachWordCounter);
 
+  // Import modal events
+  document.getElementById("btnCloseImport")?.addEventListener("click", closeImportModal);
+  document.getElementById("btnCancelImport")?.addEventListener("click", closeImportModal);
+  document.getElementById("importModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "importModal") closeImportModal();
+  });
+  document.getElementById("btnUploadTexFile")?.addEventListener("click", () => document.getElementById("texFileInput").click());
+  document.getElementById("texFileInput")?.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => { document.getElementById("importTextarea").value = r.result || ""; };
+    r.readAsText(f);
+    e.target.value = "";
+  });
+  document.getElementById("btnRunImport")?.addEventListener("click", runQuickImport);
+
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -355,18 +385,21 @@ function updateScoreChrome() {
   const aDot = document.getElementById("auditRailBadge");
   const cDot = document.getElementById("checksRailBadge");
 
-  if (!audit) {
-    valEl.textContent = "--";
+  if (!audit || isDocEmpty()) {
+    valEl.textContent = "Draft";
+    fg.style.stroke = "#cbd5e1";
     fg.setAttribute("stroke-dasharray", "0, 100");
+    aDot.classList.add("hidden");
+    cDot.classList.add("hidden");
     return;
   }
-  const sc = isDocEmpty() ? 0 : audit.overall_score;
-  valEl.textContent = isDocEmpty() ? "--" : sc;
+  const sc = audit.overall_score;
+  valEl.textContent = sc;
   const col = sc >= 82 ? "#059669" : sc >= 62 ? "#d97706" : "#e11d48";
-  fg.style.stroke = isDocEmpty() ? "#cbd5e1" : col;
+  fg.style.stroke = col;
   fg.setAttribute("stroke-dasharray", `${sc}, 100`);
 
-  const pCount = isDocEmpty() ? 0 : audit.priorities.length;
+  const pCount = audit.priorities.length;
   aDot.textContent = pCount;
   aDot.classList.toggle("hidden", pCount === 0);
 
@@ -377,24 +410,44 @@ function updateScoreChrome() {
 
 /* ==================== API Calls ==================== */
 async function compileNow() {
-  if (state.compiling) return;
+  // Cancel any stale in-flight compile request cleanly
+  if (state.compileAbort) {
+    try { state.compileAbort.abort(); } catch (_) {}
+  }
+  const controller = new AbortController();
+  state.compileAbort = controller;
   state.compiling = true;
+  state.dirtyPreview = false;
+
+  const compileBtn = document.getElementById("btnCompile");
+  compileBtn?.classList.remove("btn-primary");
+  compileBtn?.classList.add("btn-secondary");
   document.getElementById("compileSpinner").classList.remove("hidden");
   document.getElementById("compileIcon").classList.add("hidden");
+  const lbl = document.getElementById("compileBtnLabel");
+  if (lbl) lbl.textContent = "Compiling";
   try {
     const resp = await fetch("/api/compile", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
       body: JSON.stringify({
         document: state.doc,
         profile_id: state.doc.active_profile_id,
         include_xray: true,
       }),
     });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({}));
+      toast(errJson.detail || `Server returned HTTP ${resp.status}`, "error");
+      return;
+    }
     const data = await resp.json();
     state.compileResult = data;
     const total = data.analysis?.page_count || 1;
     if (state.currentPage > total) state.currentPage = total;
+    const ss = document.getElementById("saveState");
+    if (ss) ss.textContent = "Saved locally";
     updateViewer();
     updateScoreChrome();
     if (state.activeRail === "audit") renderAuditPanel();
@@ -403,11 +456,15 @@ async function compileNow() {
     else if (state.activeRail === "content" && state.focusedView?.kind === "entry") refreshFocusedBadges();
     else if (state.activeRail === "content" && !state.focusedView) renderContentPanel();
   } catch (err) {
-    toast(`Compile failed: ${err.message}`, "error");
+    if (err.name !== "AbortError") toast(`Compile failed: ${err.message}`, "error");
   } finally {
-    state.compiling = false;
-    document.getElementById("compileSpinner").classList.add("hidden");
-    document.getElementById("compileIcon").classList.remove("hidden");
+    if (state.compileAbort === controller) {
+      state.compiling = false;
+      state.compileAbort = null;
+      document.getElementById("compileSpinner").classList.add("hidden");
+      document.getElementById("compileIcon").classList.remove("hidden");
+      if (lbl) lbl.textContent = "Compile";
+    }
   }
 }
 
@@ -424,16 +481,21 @@ async function autofitNow() {
         include_xray: true,
       }),
     });
+    if (!resp.ok) {
+      const errJson = await resp.json().catch(() => ({}));
+      return toast(errJson.detail || `Auto-Fit returned HTTP ${resp.status}`, "error");
+    }
     const data = await resp.json();
     if (!data.ok) return toast(data.error || "Auto-Fit failed", "error");
     activeProfile().layout = data.layout;
     state.compileResult = data;
     state.currentPage = 1;
+    state.dirtyPreview = false;
     persistLocal();
     updateViewer();
     updateScoreChrome();
     renderActivePanel();
-    toast(`Balanced to ${data.analysis.page_1_fill_pct}% on ${data.analysis.page_count} page(s)!`, "success");
+    toast(`Balanced to ${data.analysis.page_1_fill_pct}% on ${data.analysis.page_count}p (${data.compiles_used || 1} compile${data.compiles_used === 1 ? "" : "s"})`, "success");
   } catch (err) {
     toast(`Auto-Fit error: ${err.message}`, "error");
   } finally {
@@ -481,7 +543,7 @@ function updateViewer() {
       ? `Overflow · ${a.page_count}p`
       : a.total_bullets === 0
       ? `Blank draft · ${(res.compile_ms / 1000).toFixed(1)}s`
-      : `${a.page_1_fill_pct}% full · ${a.crisp_count}/${a.total_bullets} crisp`;
+      : `${a.page_1_fill_pct}% full · ${a.ragged_count === 0 ? "0 orphans" : `${a.ragged_count} orphan${a.ragged_count > 1 ? "s" : ""}`}`;
     const multi = a.page_count > 1;
     pageNav.classList.toggle("hidden", !multi);
     pageSep.classList.toggle("hidden", !multi);
@@ -519,13 +581,20 @@ function renderContentPanel() {
     ? `
       <div class="onboard-card">
         <h3>Start with your clean IITK resume</h3>
-        <p>Every field starts blank with format checkers for your Roll No, <strong>@iitk.ac.in</strong> email, CPI, dates, and line-fill margins.</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-sm btn-primary" id="btnStartHeader">Add Personal Details</button>
-          <button class="btn btn-sm btn-secondary" id="btnLoadSampleTop">Preview with sample</button>
+        <p>Unofficial student-built pre-filter before senior review. Everything stays strictly inside your browser — zero sign-up, zero tracking.</p>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;">
+          <button class="btn btn-sm btn-primary" id="btnStartHeader">Add Details</button>
+          <button class="btn btn-sm btn-secondary" id="btnOpenImportTop">Paste / Import .tex</button>
+          <button class="btn btn-sm btn-ghost" id="btnLoadSampleTop">Preview Sample</button>
         </div>
       </div>`
-    : "";
+    : `<div style="font-size:11px;color:var(--text-muted);background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:7px 10px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <span>Browser-local only — export a JSON backup occasionally.</span>
+        <div style="display:flex;gap:5px;">
+          <button class="btn btn-xs btn-soft" id="btnOpenImportTop">Import .tex</button>
+          <button class="btn btn-xs btn-ghost" id="btnQuickBackup">Backup</button>
+        </div>
+      </div>`;
 
   const sectionBlock = (secKey, countLabel, rowsHtml, addLabel, onAddAttr) => `
     <div class="card">
@@ -640,6 +709,8 @@ function renderContentPanel() {
     state.focusedView = { kind: "header" };
     renderContentPanel();
   });
+  document.getElementById("btnOpenImportTop")?.addEventListener("click", openImportModal);
+  document.getElementById("btnQuickBackup")?.addEventListener("click", exportJson);
   document.getElementById("btnLoadSampleTop")?.addEventListener("click", loadSampleDemo);
 
   el.querySelectorAll("[data-open-simple]").forEach((b) =>
@@ -1091,12 +1162,15 @@ function getBulletBadges(tid) {
   const a = state.compileResult?.audit?.by_target_id?.[tid];
   const out = [];
   if (f) {
-    const cls = f.status === "crisp" ? "badge-green" : f.status === "warn" ? "badge-amber" : "badge-red";
-    out.push(`<span class="badge ${cls}">${f.fill_pct.toFixed(0)}% · ${f.line_count}L</span>`);
+    // Only highlight true orphans/short tails; never praise a weak bullet purely for reaching the margin!
+    const isWeakDepth = a && a.score < 65;
+    const cls = f.status === "orphan" ? "badge-red" : f.status === "warn" ? "badge-amber" : isWeakDepth ? "badge-slate" : "badge-green";
+    const lbl = f.status === "orphan" ? `Orphan ${f.fill_pct.toFixed(0)}%` : f.status === "warn" ? `Tail ${f.fill_pct.toFixed(0)}%` : `${f.line_count}L OK`;
+    out.push(`<span class="badge ${cls}">${lbl}</span>`);
   }
   if (a) {
     const cls = a.score >= 82 ? "badge-green" : a.score >= 62 ? "badge-amber" : "badge-red";
-    out.push(`<span class="badge ${cls}">${a.score}</span>`);
+    out.push(`<span class="badge ${cls}">Depth ${a.score}</span>`);
   }
   return out.join("");
 }
@@ -1268,7 +1342,7 @@ function renderAuditPanel() {
       </div>
       <div>
         ${bar("Depth & Impact", p.depth)}
-        ${bar("Line-Fill", p.line_fill)}
+        ${bar("Orphan Hygiene", p.line_fill)}
         ${bar("Page Balance", p.page_balance)}
         ${bar("Track Fit", p.track_fit)}
         ${bar("Hygiene", p.hygiene)}
@@ -1276,7 +1350,7 @@ function renderAuditPanel() {
     </div>
 
     <div class="filter-pills">
-      ${[["all", `All (${audit.priorities.length})`], ["line_fill", "Line-Fill & Page"], ["depth", "Bullet Depth"]]
+      ${[["all", `All (${audit.priorities.length})`], ["line_fill", "Orphans & Page"], ["depth", "Bullet Depth"]]
         .map(([k, l]) => `<button class="filter-pill ${state.auditFilter === k ? "active" : ""}" data-af="${k}">${l}</button>`)
         .join("")}
     </div>
@@ -1420,6 +1494,9 @@ function renderSettingsPanel() {
 
     <div class="card">
       <div class="card-title-row"><div class="card-title">Resume Data</div></div>
+      <p style="margin:0 0 10px;font-size:11.5px;color:var(--text-muted);line-height:1.45;">
+        Unofficial student-built formatting pre-filter (use alongside senior review). Drafts live only in this browser — export a JSON backup regularly.
+      </p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" id="btnSetBackup">Backup JSON</button>
         <button class="btn btn-secondary btn-sm" id="btnSetImport">Import JSON</button>
@@ -1467,6 +1544,44 @@ async function loadSampleDemo() {
   renderAll();
   compileNow();
   toast("Loaded synthetic sample preview (click Start Blank in Settings anytime).", "success");
+}
+
+function openImportModal() {
+  document.getElementById("importTextarea").value = "";
+  document.getElementById("importModal").classList.remove("hidden");
+}
+
+function closeImportModal() {
+  document.getElementById("importModal").classList.add("hidden");
+}
+
+async function runQuickImport() {
+  const text = document.getElementById("importTextarea").value.trim();
+  if (!text) return toast("Paste your resume text or upload a .tex file first.", "error");
+  const btn = document.getElementById("btnRunImport");
+  btn.disabled = true;
+  btn.textContent = "Parsing…";
+  try {
+    const resp = await fetch("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, is_latex: text.includes("\\begin{document}") || text.includes("\\item") }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) return toast(data.detail || "Could not parse resume text.", "error");
+    state.doc = data.document;
+    state.focusedView = null;
+    closeImportModal();
+    persistLocal();
+    renderAll();
+    compileNow();
+    toast(`Imported ${data.summary.entries_imported} entries & ${data.summary.bullets_imported} bullets!`, "success");
+  } catch (err) {
+    toast(`Import error: ${err.message}`, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Parse & Build Resume";
+  }
 }
 
 /* ==================== COACH MODAL ==================== */
