@@ -45,6 +45,9 @@ const state = {
   dirtyPreview: false,
   backupReminderShown: false,
   compileTimer: null,
+  syncTimer: null,
+  user: null,
+  resetToken: "",
   coachContext: null,
   aiPrefs: {
     provider: "gemini",
@@ -108,8 +111,12 @@ function persistLocal() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.doc));
     const ss = document.getElementById("saveState");
-    if (ss) ss.textContent = "Saved locally";
+    if (ss) ss.textContent = state.user ? "Saving to account…" : "Saved locally";
   } catch (_) {}
+  if (state.user) {
+    clearTimeout(state.syncTimer);
+    state.syncTimer = setTimeout(() => syncResumeToAccount(true), 1200);
+  }
 }
 
 function scheduleCompile() {
@@ -205,8 +212,18 @@ async function init() {
     persistLocal();
   }
   wireGlobalEvents();
+  await checkAuthSession();
   renderAll();
   compileNow();
+
+  // Auto-open Set New Password modal when landing from a reset email link (?reset_token=...)
+  const params = new URLSearchParams(window.location.search);
+  const rt = params.get("reset_token");
+  if (rt) {
+    state.resetToken = rt;
+    window.history.replaceState({}, document.title, window.location.pathname);
+    openAuthModal("reset");
+  }
 }
 
 function wireGlobalEvents() {
@@ -231,7 +248,36 @@ function wireGlobalEvents() {
   document.addEventListener("click", () => {
     pMenu.classList.add("hidden");
     eMenu.classList.add("hidden");
+    document.getElementById("accountMenu")?.classList.add("hidden");
   });
+
+  // Account & Auth Modal events
+  document.getElementById("btnOpenAuth")?.addEventListener("click", () => openAuthModal("login"));
+  document.getElementById("btnCloseAuth")?.addEventListener("click", closeAuthModal);
+  document.getElementById("authModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "authModal") closeAuthModal();
+  });
+  document.getElementById("btnAccountMenu")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    pMenu.classList.add("hidden");
+    eMenu.classList.add("hidden");
+    document.getElementById("accountMenu")?.classList.toggle("hidden");
+  });
+  document.getElementById("actSyncNow")?.addEventListener("click", () => syncResumeToAccount(false));
+  document.getElementById("actLogout")?.addEventListener("click", handleLogout);
+  document.querySelectorAll("[data-auth-mode]").forEach((b) =>
+    b.addEventListener("click", () => setAuthMode(b.dataset.authMode))
+  );
+  document.getElementById("btnShowForgot")?.addEventListener("click", () => setAuthMode("forgot"));
+  document.getElementById("btnBackToLogin")?.addEventListener("click", () => setAuthMode("login"));
+  document.getElementById("regEmail")?.addEventListener("input", (e) => {
+    const res = checkEmail(e.target.value);
+    applyFieldCheck(e.target, "regEmailMsg", res);
+  });
+  document.getElementById("formLogin")?.addEventListener("submit", handleLoginSubmit);
+  document.getElementById("formRegister")?.addEventListener("submit", handleRegisterSubmit);
+  document.getElementById("formForgot")?.addEventListener("submit", handleForgotSubmit);
+  document.getElementById("formReset")?.addEventListener("submit", handleResetSubmit);
 
   document.getElementById("actDownloadPdf").addEventListener("click", () => {
     if (!state.compileResult?.pdf_url) return toast("Compile first to download PDF", "error");
@@ -1706,6 +1752,246 @@ function importJson(e) {
   };
   r.readAsText(file);
   e.target.value = "";
+}
+
+/* ==================== AUTH & CLOUD SYNC ==================== */
+async function checkAuthSession() {
+  try {
+    const resp = await fetch("/api/auth/me");
+    const data = await resp.json();
+    if (data.authenticated && data.user) {
+      state.user = data.user;
+      updateAccountChrome();
+      await pullSavedResumeIfExists(false);
+    } else {
+      state.user = null;
+      updateAccountChrome();
+    }
+  } catch (_) {}
+}
+
+function updateAccountChrome() {
+  const openBtn = document.getElementById("btnOpenAuth");
+  const wrap = document.getElementById("accountWrap");
+  if (!state.user) {
+    openBtn?.classList.remove("hidden");
+    wrap?.classList.add("hidden");
+    return;
+  }
+  openBtn?.classList.add("hidden");
+  wrap?.classList.remove("hidden");
+  const display = state.user.name?.trim() || state.user.email.split("@")[0];
+  document.getElementById("accountAvatar").textContent = (display[0] || "U").toUpperCase();
+  document.getElementById("accountLabel").textContent = display.slice(0, 14);
+  document.getElementById("acctMenuName").textContent = display;
+  document.getElementById("acctMenuEmail").textContent = state.user.email;
+  const ss = document.getElementById("saveState");
+  if (ss && !state.dirtyPreview) ss.textContent = "Synced to account";
+}
+
+function openAuthModal(mode = "login") {
+  setAuthMode(mode);
+  document.getElementById("authModal").classList.remove("hidden");
+}
+
+function closeAuthModal() {
+  document.getElementById("authModal").classList.add("hidden");
+}
+
+function setAuthMode(mode) {
+  const titles = {
+    login: "Sign in to ResumeForge",
+    register: "Create your IITK account",
+    forgot: "Reset your password",
+    reset: "Choose a new password",
+  };
+  document.getElementById("authModalTitle").textContent = titles[mode] || titles.login;
+  document.getElementById("authTabs").classList.toggle("hidden", mode === "forgot" || mode === "reset");
+  document.querySelectorAll("[data-auth-mode]").forEach((b) => b.classList.toggle("active", b.dataset.authMode === mode));
+  document.getElementById("formLogin").classList.toggle("hidden", mode !== "login");
+  document.getElementById("formRegister").classList.toggle("hidden", mode !== "register");
+  document.getElementById("formForgot").classList.toggle("hidden", mode !== "forgot");
+  document.getElementById("formReset").classList.toggle("hidden", mode !== "reset");
+  document.getElementById("authError").classList.add("hidden");
+  document.getElementById("authInfo").classList.add("hidden");
+}
+
+function showAuthError(msg) {
+  const el = document.getElementById("authError");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  document.getElementById("authInfo").classList.add("hidden");
+}
+
+function showAuthInfo(html) {
+  const el = document.getElementById("authInfo");
+  el.innerHTML = html;
+  el.classList.remove("hidden");
+  document.getElementById("authError").classList.add("hidden");
+}
+
+async function handleLoginSubmit(e) {
+  e.preventDefault();
+  const btn = document.getElementById("btnLoginSubmit");
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: document.getElementById("loginEmail").value.trim(),
+        password: document.getElementById("loginPassword").value,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return showAuthError(data.detail || "Sign in failed.");
+    state.user = data.user;
+    updateAccountChrome();
+    closeAuthModal();
+    if (data.has_saved_resume) {
+      await pullSavedResumeIfExists(true);
+    } else if (!isDocEmpty()) {
+      await syncResumeToAccount(true);
+    }
+    toast(`Signed in as ${data.user.email}`, "success");
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleRegisterSubmit(e) {
+  e.preventDefault();
+  const email = document.getElementById("regEmail").value.trim();
+  const password = document.getElementById("regPassword").value;
+  const name = document.getElementById("regName").value.trim();
+  const saveCurrent = document.getElementById("regSaveCurrent").checked;
+  const btn = document.getElementById("btnRegSubmit");
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        password,
+        name,
+        initial_document: saveCurrent ? state.doc : null,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return showAuthError(data.detail || "Could not create account.");
+    state.user = data.user;
+    updateAccountChrome();
+    closeAuthModal();
+    toast(`Account created! Welcome, ${data.user.name || data.user.email.split("@")[0]}`, "success");
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleForgotSubmit(e) {
+  e.preventDefault();
+  const email = document.getElementById("forgotEmail").value.trim();
+  const btn = document.getElementById("btnForgotSubmit");
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return showAuthError(data.detail || "Could not send reset link.");
+    if (data.dev_reset_link) {
+      showAuthInfo(`${esc(data.message)}<br/><br/><a href="${esc(data.dev_reset_link)}">Open Reset Password Link (local dev)</a>`);
+    } else {
+      showAuthInfo(esc(data.message));
+    }
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleResetSubmit(e) {
+  e.preventDefault();
+  const np = document.getElementById("resetNewPassword").value;
+  const cp = document.getElementById("resetConfirmPassword").value;
+  if (np !== cp) return showAuthError("Passwords do not match.");
+  const btn = document.getElementById("btnResetSubmit");
+  btn.disabled = true;
+  try {
+    const resp = await fetch("/api/auth/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.resetToken, new_password: np }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) return showAuthError(data.detail || "Reset link invalid or expired.");
+    state.resetToken = "";
+    state.user = data.user;
+    updateAccountChrome();
+    closeAuthModal();
+    await pullSavedResumeIfExists(true);
+    toast("Password updated and signed in!", "success");
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } catch (_) {}
+  state.user = null;
+  updateAccountChrome();
+  const ss = document.getElementById("saveState");
+  if (ss) ss.textContent = "Saved locally";
+  toast("Signed out. Your local draft stays in this browser.", "info");
+}
+
+async function syncResumeToAccount(silent = false) {
+  if (!state.user) return;
+  try {
+    const resp = await fetch("/api/resume", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document: state.doc }),
+    });
+    if (resp.ok) {
+      const ss = document.getElementById("saveState");
+      if (ss && !state.dirtyPreview) ss.textContent = "Synced to account";
+      if (!silent) toast("Resume synced to your IITK account!", "success");
+    } else if (!silent) {
+      toast("Sync failed — please try signing in again.", "error");
+    }
+  } catch (_) {
+    if (!silent) toast("Could not sync right now.", "error");
+  }
+}
+
+async function pullSavedResumeIfExists(recompileAfter = true) {
+  if (!state.user) return;
+  try {
+    const resp = await fetch("/api/resume");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.exists && data.document) {
+      state.doc = data.document;
+      state.focusedView = null;
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state.doc)); } catch (_) {}
+      renderAll();
+      if (recompileAfter) compileNow();
+      toast("Loaded your saved resume from your account.", "success");
+    }
+  } catch (_) {}
 }
 
 init();

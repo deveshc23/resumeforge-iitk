@@ -1022,6 +1022,87 @@ input[type="range"] { width: 100%; accent-color: var(--primary); cursor: pointer
 .toast.success { border-left-color: #10b981; }
 .toast.error { border-left-color: #f43f5e; }
 
+/* ==================== ACCOUNT & AUTH MODAL ==================== */
+.account-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 99px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.account-pill:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.avatar-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #4f46e5, #06b6d4);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+  text-transform: uppercase;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--surface-subtle);
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  gap: 3px;
+}
+.auth-tab {
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.auth-tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-xs); }
+.link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+.link-btn:hover { text-decoration: underline; }
+.auth-alert {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--red-soft);
+  border: 1px solid var(--red-border);
+  color: #9f1239;
+  font-size: 12px;
+  font-weight: 500;
+}
+.auth-info {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--green-soft);
+  border: 1px solid var(--green-border);
+  color: #065f46;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.auth-info a { color: var(--primary); font-weight: 700; }
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }

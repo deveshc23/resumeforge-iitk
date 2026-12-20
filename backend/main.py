@@ -7,18 +7,30 @@ import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Deque, Dict
+from typing import Deque, Dict, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .ai_bridge import HOSTED_MODE, rewrite_bullet
+from .auth_store import (
+    SESSION_TTL_SEC,
+    authenticate_user,
+    consume_password_reset,
+    create_password_reset,
+    create_user,
+    delete_session,
+    get_user_by_session,
+    load_user_resume,
+    save_user_resume,
+)
 from .blank_data import create_blank_document
 from .depth_auditor import audit_resume
 from .importer import parse_resume_text
 from .latex_generator import generate_latex
+from .mailer import is_smtp_configured, send_password_reset_email
 from .models import AIRewriteRequest, CompileRequest, ResumeDocument
 from .pdf_analyzer import BUILD_ROOT, compile_and_analyze
 from .sample_data import create_demo_document
@@ -46,6 +58,65 @@ MAX_IMPORT_CHARS = 80_000
 class ImportRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_IMPORT_CHARS)
     is_latex: bool = False
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+    name: str = Field(default="", max_length=80)
+    initial_document: Optional[ResumeDocument] = None
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=10, max_length=200)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class SaveResumeRequest(BaseModel):
+    document: ResumeDocument
+
+
+SESSION_COOKIE_NAME = "rf_iitk_session"
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_TTL_SEC,
+        httponly=True,
+        samesite="lax",
+        secure=HOSTED_MODE,
+        path="/",
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/", samesite="lax")
+
+
+def _require_user(request: Request) -> Dict:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = get_user_by_session(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please sign in to access your saved resume.")
+    return user
+
+
+def _public_base_url(request: Request) -> str:
+    env_url = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    return str(request.base_url).rstrip("/")
 
 
 def _client_ip(request: Request) -> str:
@@ -101,7 +172,114 @@ def index() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> Dict:
-    return {"ok": True, "app": "ResumeForge IITK", "version": "2.0.0", "hosted": HOSTED_MODE}
+    return {
+        "ok": True,
+        "app": "ResumeForge IITK",
+        "version": "2.1.0",
+        "hosted": HOSTED_MODE,
+        "smtp_configured": is_smtp_configured(),
+    }
+
+
+# ==================== AUTH & CLOUD RESUME SYNC ====================
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> Dict:
+    user = get_user_by_session(request.cookies.get(SESSION_COOKIE_NAME))
+    return {"ok": True, "authenticated": user is not None, "user": user, "smtp_configured": is_smtp_configured()}
+
+
+@app.post("/api/auth/register")
+def auth_register(req: RegisterRequest, request: Request, response: Response) -> Dict:
+    _check_rate_limit(request, "auth_register", limit=8, window_sec=60)
+    init_doc = None
+    if req.initial_document is not None:
+        _check_doc_limits(req.initial_document)
+        init_doc = req.initial_document.model_dump()
+    res = create_user(req.email, req.password, name=req.name, initial_doc=init_doc)
+    if not res["ok"]:
+        raise HTTPException(status_code=res.get("status", 400), detail=res["error"])
+    _set_session_cookie(response, res["token"])
+    return {"ok": True, "user": res["user"]}
+
+
+@app.post("/api/auth/login")
+def auth_login(req: LoginRequest, request: Request, response: Response) -> Dict:
+    _check_rate_limit(request, "auth_login", limit=12, window_sec=60)
+    res = authenticate_user(req.email, req.password)
+    if not res["ok"]:
+        raise HTTPException(status_code=res.get("status", 401), detail=res["error"])
+    _set_session_cookie(response, res["token"])
+    saved = load_user_resume(int(res["user"]["id"]))
+    return {"ok": True, "user": res["user"], "has_saved_resume": saved is not None}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response) -> Dict:
+    delete_session(request.cookies.get(SESSION_COOKIE_NAME))
+    _clear_session_cookie(response)
+    return {"ok": True}
+
+
+@app.post("/api/auth/forgot-password")
+def auth_forgot_password(req: ForgotPasswordRequest, request: Request) -> Dict:
+    _check_rate_limit(request, "auth_forgot", limit=5, window_sec=60)
+    generic_msg = "If an account exists for that @iitk.ac.in email, a password reset link has been sent (valid for 30 minutes)."
+
+    # Require SMTP in hosted mode so we never leak reset tokens or pretend an email was sent
+    if HOSTED_MODE and not is_smtp_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email service is not configured on this server yet. Please set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD.",
+        )
+
+    created = create_password_reset(req.email)
+    if not created:
+        return {"ok": True, "message": generic_msg}
+
+    raw_token, user = created
+    reset_url = f"{_public_base_url(request)}/?reset_token={raw_token}"
+
+    if is_smtp_configured():
+        mail_res = send_password_reset_email(user["email"], reset_url, user.get("name", ""))
+        if not mail_res.get("sent"):
+            raise HTTPException(status_code=502, detail="Could not send reset email right now. Please try again shortly.")
+        return {"ok": True, "message": generic_msg}
+
+    # Local dev mode only (HOSTED_MODE=false and SMTP not configured): return clickable link for testing
+    return {
+        "ok": True,
+        "message": "SMTP is not configured locally — use the dev reset link below to test resetting your password.",
+        "dev_reset_link": reset_url,
+    }
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(req: ResetPasswordRequest, request: Request, response: Response) -> Dict:
+    _check_rate_limit(request, "auth_reset", limit=8, window_sec=60)
+    res = consume_password_reset(req.token, req.new_password)
+    if not res["ok"]:
+        raise HTTPException(status_code=res.get("status", 400), detail=res["error"])
+    _set_session_cookie(response, res["token"])
+    return {"ok": True, "user": res["user"]}
+
+
+@app.get("/api/resume")
+def get_saved_resume(request: Request) -> Dict:
+    user = _require_user(request)
+    saved = load_user_resume(int(user["id"]))
+    if not saved:
+        return {"ok": True, "exists": False, "document": None, "updated_at": None}
+    return {"ok": True, "exists": True, **saved}
+
+
+@app.put("/api/resume")
+def put_saved_resume(req: SaveResumeRequest, request: Request) -> Dict:
+    _check_rate_limit(request, "resume_save", limit=40, window_sec=60)
+    user = _require_user(request)
+    _check_doc_limits(req.document)
+    ts = save_user_resume(int(user["id"]), req.document.model_dump())
+    return {"ok": True, "updated_at": ts}
 
 
 @app.get("/api/blank")

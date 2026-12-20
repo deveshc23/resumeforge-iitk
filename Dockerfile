@@ -25,7 +25,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY frontend ./frontend
 
-RUN mkdir -p /app/build && chmod 777 /app/build
+RUN mkdir -p /app/build /app/data && chmod 777 /app/build /app/data
 
 ENV PORT=10000
 EXPOSE 10000
